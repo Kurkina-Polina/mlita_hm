@@ -119,10 +119,9 @@ int updClauses(int literal, std::vector<std::vector<int>>& clauses) {
                     clauseSatisfied = true;
                     break;
                 }
-                else {
-                    // Литерал противоречит - удаляем его
-                    clauses[i].erase(clauses[i].begin() + j);
-                }
+                // Литерал противоречит - удаляем его
+                clauses[i].erase(clauses[i].begin() + j);
+
             }
         }
 
@@ -172,13 +171,18 @@ int pureLiteralAssignment(int numVariables, std::vector<std::vector<int>>& claus
         if (isPureT && isPureF)
             continue;
 
-        if (isPureT)
-            assignments[abs(literal)] = true;
-        else if (isPureF)
-            assignments[abs(literal)] = false;
+        if (isPureT) {
+            assignments[literal] = true;
+            if (updClauses(literal, clauses) != 0)
+                return -1;
+        }
 
-        if (updClauses(literal, clauses) != 0)
-            return -1;
+        else if (isPureF) {
+            assignments[literal] = false;
+            if (updClauses(-literal, clauses) != 0)
+                return -1;
+        }
+
     }
     return 0;
 }
