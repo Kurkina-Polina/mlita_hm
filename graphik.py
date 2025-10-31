@@ -24,19 +24,16 @@ plt.grid(True, alpha=0.3)
 plt.savefig('time_comparison.png', dpi=300, bbox_inches='tight')
 plt.show()
 
-# кол-во тестов для каждого размера
-
-for algorithm in ['DPLL', 'walkSAT']:
-    algo_data = df[df['algorithm'] == algorithm]
-    # Процент выполнения для каждого размера
-    group_sizes = algo_data.groupby('variables').size()
-    avg_results = (algo_data.groupby('variables')['result'].sum() / group_sizes)*100
-    plt.plot(avg_results.index, avg_results.values,
-             label=algorithm, marker='o', linewidth=2)
+# Процент выполнения для walkSAT
+algo_data = df[df['algorithm'] == 'walkSAT']
+group_sizes = algo_data.groupby('variables').size()
+avg_results = (algo_data.groupby('variables')['result'].sum() / group_sizes)*100
+plt.plot(avg_results.index, avg_results.values,
+         label=algorithm, marker='o', linewidth=2)
 
 plt.xlabel('Количество переменных')
 plt.ylabel('Процент выполнения')
-plt.title('Сравнение DPLL и WalkSAT')
+plt.title(' Процент выполнения WalkSAT')
 plt.legend()
 plt.grid(True, alpha=0.3)
 plt.savefig('result_comparison.png', dpi=300, bbox_inches='tight')
