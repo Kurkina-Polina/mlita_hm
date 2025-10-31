@@ -326,9 +326,10 @@ int walkSAT(int const numVariables, int const numClauses,
             }
 
             int chosenVar;
-            if (zeroBreakVars.size() != 0) {
+            if (!zeroBreakVars.empty()) {
                 // случайный элемент
-                chosenVar = zeroBreakVars[0];
+                std::uniform_int_distribution<> zeroDistrib(0, zeroBreakVars.size()-1);
+                chosenVar = zeroBreakVars[zeroDistrib(gen)];
             }
 
             else if (probDistrib(gen)  <= pNoise){
@@ -392,8 +393,8 @@ int main(int argc, char* argv[]){
     std::cout << "DPLL Result: " << result << ", Time: " << duration.count()/1000.0 << " ms\n";
 
     /* Запуск алгоритма WalkSAT*/
-    int maxTries = 10,  maxFlips = 100;
-    float pNoise = 0.3;
+    int maxTries = 1000,  maxFlips = 10000;
+    float pNoise = 0.5;
     auto start2 = std::chrono::high_resolution_clock::now();
     int result2 = walkSAT(numVariables, numClauses, clauses, assignments, maxTries, maxFlips, pNoise) == numClauses;
     auto end2 = std::chrono::high_resolution_clock::now();
