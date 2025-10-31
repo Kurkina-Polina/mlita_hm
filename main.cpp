@@ -226,84 +226,154 @@ bool simpleDPLL(int numVariables, std::vector<std::vector<int>> clauses, std::ma
 }
 
 /////////////////////////////////////////////////////////////////////////
-// Создает случайное присваивание
-std::map<int, bool> randomAssignment(int const numVariables, std::mt19937& gen) {
-    std::uniform_int_distribution<> distrib(0, 1);
+///
+struct WalkSATState {
+std::vector<bool> assignment;              // Текущее присваивание
+std::vector<int> clauseSatisfaction;       // Количество true литералов в каждой клаузе
+std::vector<bool> isSatisfied;             // Удовлетворена ли клауза
+std::vector<std::vector<int>> varToClauses; // Для каждой переменной - список клауз, где она встречается
+int satisfiedCount;                        // Количество удовлетворенных клауз
+};
 
-    std::map<int, bool> randomAssignment;
-    for (int literal = 1; literal <= numVariables; literal++) {
-        randomAssignment[literal] =distrib(gen);
+int computeClauseSatisfaction(const std::vector<int>& clause,
+                             const std::vector<bool>& assignment) {
+    int count = 0;
+    for (int literal : clause) {
+        int var = abs(literal);
+        bool sign = (literal > 0);
+        if (assignment[var] == sign) {
+            count++;
+        }
     }
-    return randomAssignment;
+    return count;
 }
 
-// Высчитывает кол-во выполненных клауз при заданном присваивании
-int calcSatisfied(std::vector<std::vector<int>> const& clauses, std::map<int, bool>& assignments) {
-    int score = 0;
-    for (auto& curClause : clauses) {
-        bool isSatisfied = false;
-        for (auto curLiteral : curClause) {
-            //  isSatisfied || убрано тк всегда будет ложной и нет смысла его проверять
-            isSatisfied = (curLiteral > 0) == assignments[abs(curLiteral)] ;
-            if (isSatisfied) break; // как только становится положительным нет смысла проверять дальше
-        }
-        if (isSatisfied)
-            score++;
-    }
-    return score;
-}
+WalkSATState initState(int numVariables, const std::vector<std::vector<int>>& clauses,
+    std::mt19937& gen) {
+    WalkSATState state;
+    state.assignment.resize(numVariables + 1, false); // индексация с 1
+    state.clauseSatisfaction.resize(clauses.size(), 0);
+    state.isSatisfied.resize(clauses.size(), false);
+    state.varToClauses.resize(numVariables + 1);
+    state.satisfiedCount = 0;
 
-// получить_невыполненные_предложения
-std::vector<std::vector<int>> findUnsatisfied(std::vector<std::vector<int>>& clauses,
-    std::map<int, bool>& assignments) {
-
-    std::vector<std::vector<int>> unsatisfiedClauses;
-    for (auto& curClause : clauses) {
-        bool isSatisfied = false;
-        for (auto curLiteral : curClause) {
-            isSatisfied = (curLiteral > 0) == assignments[abs(curLiteral)];
-            if (isSatisfied) break;
-        }
-
-        if (!isSatisfied) {
-            unsatisfiedClauses.push_back(curClause);
+    // Заполняем varToClauses
+    for (int i = 0; i < clauses.size(); i++) {
+        for (int literal : clauses[i]) {
+            int var = abs(literal);
+            state.varToClauses[var].push_back(i);
         }
     }
 
-    return unsatisfiedClauses;
+    std::uniform_int_distribution<> boolDistrib(0, 1);
+    for (int i = 1; i <= numVariables; i++) {
+        state.assignment[i] = boolDistrib(gen);
+    }
+
+    // инициализация счетчиков удовлетворенности
+    for (int i = 0; i < clauses.size(); i++) {
+        state.clauseSatisfaction[i] = computeClauseSatisfaction(clauses[i], state.assignment);
+        state.isSatisfied[i] = (state.clauseSatisfaction[i] > 0);
+        if (state.isSatisfied[i]) {
+            state.satisfiedCount++;
+        }
+    }
+
+    return state;
 }
 
-int calcBreakpoint(std::vector<std::vector<int>>& clauses, std::map<int, bool>& assignments, int literal, int satisfiedBefore) {
-    // Создаем копию присваивания с перевернутой переменной
-    std::map<int, bool> flippedAssignments = assignments;
-    flippedAssignments[abs(literal)] = !flippedAssignments[abs(literal)];
 
 
-    // Сравниваем количество выполненных клауз ДО и ПОСЛЕ переворота
-    int satisfiedAfter = calcSatisfied(clauses, flippedAssignments);
+// Инкрементальный расчет breakpoint
+int calcBreakpointIncremental(const WalkSATState& state,
+                             const std::vector<std::vector<int>>& clauses,
+                             int variable) {
+    int breakpoint = 0;
 
-    int breakcount = satisfiedBefore - satisfiedAfter;
-    return breakcount;
+    // Проверяем все клаузы, где встречается эта переменная
+    for (int clauseIdx : state.varToClauses[variable]) {
+        // Клауза сейчас удовлетворена, но станет неудовлетворенной после флипа?
+        if (state.isSatisfied[clauseIdx] && state.clauseSatisfaction[clauseIdx] == 1) {
+            breakpoint++;
+        }
+    }
+
+    return breakpoint;
+}
+
+int selectVariableToFlip(std::vector<int>& zeroBreakVars,  std::map<int, int>& mapBreakpoint,
+    std::vector<int> const& clause, float pNoise,  std::mt19937& gen) {
+
+    int chosenVar = 0;
+    std::uniform_real_distribution<> probDistrib(0.0, 1.0);
+    if (!zeroBreakVars.empty()) {
+        // случайный элемент
+        std::uniform_int_distribution<> zeroDistrib(0, zeroBreakVars.size()-1);
+        chosenVar = zeroBreakVars[zeroDistrib(gen)];
+    }
+
+    else if (probDistrib(gen)  <= pNoise){
+        // случайный литерал из текущей клаузы
+        std::uniform_int_distribution<> literalDistrib(0, clause.size()-1);
+        int randomIndex = literalDistrib(gen);
+        chosenVar = abs(clause[randomIndex]);
+    }
+    else {
+        // выбираем с наименьшим breakpoint
+        auto minElement = std::min_element(mapBreakpoint.begin(), mapBreakpoint.end(),
+    [](const auto& a, const auto& b) {
+        return a.second < b.second;});
+
+        chosenVar = minElement->first;
+    }
+
+    return chosenVar;
+}
+
+void flipVariableIncremental(WalkSATState& state,
+                           const std::vector<std::vector<int>>& clauses,
+                           int variable) {
+    // Флипаем переменную
+    state.assignment[variable] = !state.assignment[variable];
+
+    // Обновляем все затронутые клаузы
+    for (int clauseIdx : state.varToClauses[variable]) {
+        int oldSatisfaction = state.clauseSatisfaction[clauseIdx];
+        bool oldIsSatisfied = state.isSatisfied[clauseIdx];
+
+        // Пересчитываем удовлетворенность только этой клаузы
+        int newSatisfaction = computeClauseSatisfaction(clauses[clauseIdx], state.assignment);
+        state.clauseSatisfaction[clauseIdx] = newSatisfaction;
+        state.isSatisfied[clauseIdx] = (newSatisfaction > 0);
+
+        // Обновляем общий счетчик
+        if (!oldIsSatisfied && state.isSatisfied[clauseIdx]) {
+            state.satisfiedCount++;
+        } else if (oldIsSatisfied && !state.isSatisfied[clauseIdx]) {
+            state.satisfiedCount--;
+        }
+    }
 }
 
 int walkSAT(int const numVariables, int const numClauses,
-    std::vector<std::vector<int>>& clauses, std::map<int, bool>& bestAssignment,
+    std::vector<std::vector<int>>& clauses,
     int const maxTries, int const maxFlips, float const pNoise) {
 
-    int bestScore = 0;
+    std::vector<bool> bestAssignment;
+    int bestScore = 0; // Наибольшее кол-во удовлетворенных клауз
 
     // Генераторы и прочее для генерации случайных чисел
     std::random_device rd;
     std::mt19937 gen(rd());
-    std::uniform_real_distribution<> probDistrib(0.0, 1.0);
+
 
     for (int try_ = 0; try_ < maxTries; try_++ ) {
-        std::map<int, bool> currentAssignment = randomAssignment(numVariables, gen);
-        int currentScore = calcSatisfied(clauses, currentAssignment);
+        // Инициализируем состояние для новой попытки
+        WalkSATState state = initState(numVariables, clauses, gen);
 
-        if (currentScore > bestScore) {
-            bestScore = currentScore;
-            bestAssignment = currentAssignment;
+        if (state.satisfiedCount > bestScore) {
+            bestScore = state.satisfiedCount;
+            bestAssignment = state.assignment;
         }
 
         // Если нашли полное решение - возвращаем
@@ -311,48 +381,43 @@ int walkSAT(int const numVariables, int const numClauses,
             return bestScore;
 
         for (int flip = 1; flip <= maxFlips; flip++) {
-            std::vector<std::vector<int>> unsatisfiedClauses = findUnsatisfied(clauses, currentAssignment);
-            std::uniform_int_distribution<> clauseDistrib(0, unsatisfiedClauses.size()-1);
-            int randomIdx = clauseDistrib(gen);
+            std::vector<int> unsatisfiedClauseIndices;
+            for (int i = 0; i < clauses.size(); i++) {
+                if (!state.isSatisfied[i]) {
+                    unsatisfiedClauseIndices.push_back(i);
+                }
+            }
+            // Выбираем случайную неудовлетворенную клаузу
+            std::uniform_int_distribution<size_t> clauseDistrib(0, unsatisfiedClauseIndices.size() - 1);
+            size_t randomClauseIdx = unsatisfiedClauseIndices[clauseDistrib(gen)];
+            auto& clause = clauses[randomClauseIdx];
 
 
+            // Анализируем breakpoints для переменных в клаузе
             std::vector<int> zeroBreakVars;
-            std::map<int, int> mapBreakpoint; //соотношение литерал - кол-во breakpoint
-            for (int literal : unsatisfiedClauses[randomIdx]) {
-                int breakpoint = calcBreakpoint(clauses, currentAssignment, literal, currentScore);
-                mapBreakpoint[abs(literal)] = breakpoint;
-                if (breakpoint == 0)
-                    zeroBreakVars.push_back(abs(literal));
+            std::map<int, int> mapBreakpoint;
+
+            for (int literal : clause) {
+                int var = abs(literal);
+                int breakpoint = calcBreakpointIncremental(state, clauses, var);
+                mapBreakpoint[var] = breakpoint;
+                if (breakpoint == 0) {
+                    zeroBreakVars.push_back(var);
+                }
             }
 
-            int chosenVar;
-            if (!zeroBreakVars.empty()) {
-                // случайный элемент
-                std::uniform_int_distribution<> zeroDistrib(0, zeroBreakVars.size()-1);
-                chosenVar = zeroBreakVars[zeroDistrib(gen)];
-            }
 
-            else if (probDistrib(gen)  <= pNoise){
-                // случайный литерал из текущей клаузы
-                std::uniform_int_distribution<> literalDistrib(0, unsatisfiedClauses[randomIdx].size()-1);
-                int randomIndex = literalDistrib(gen);
-                chosenVar = abs(unsatisfiedClauses[randomIdx][randomIndex]);
-            }
-            else {
-                // выбираем с наименьшим breakpoint
-                auto minElement = std::min_element(mapBreakpoint.begin(), mapBreakpoint.end(),
-            [](const auto& a, const auto& b) {
-                return a.second < b.second;});
-
-                chosenVar = minElement->first;
-            }
+            // Выбор переменной для флипа
+            int chosenVar = selectVariableToFlip(zeroBreakVars, mapBreakpoint, clause, pNoise, gen);
 
             // Переворачиваем выбранную переменную
-            currentAssignment[chosenVar] = !currentAssignment[chosenVar];
-            currentScore = calcSatisfied(clauses, currentAssignment);
-            if (currentScore > bestScore) {
-                bestScore = currentScore;
-                bestAssignment = currentAssignment;
+            // Флип переменной с инкрементальным обновлением
+            flipVariableIncremental(state, clauses, chosenVar);
+
+            // Пересчитываем значения
+            if (state.satisfiedCount > bestScore) {
+                bestScore = state.satisfiedCount;
+                bestAssignment = state.assignment;
             }
 
             // Если нашли полное решение - возвращаем
@@ -393,10 +458,11 @@ int main(int argc, char* argv[]){
     std::cout << "DPLL Result: " << result << ", Time: " << duration.count()/1000.0 << " ms\n";
 
     /* Запуск алгоритма WalkSAT*/
-    int maxTries = 1000,  maxFlips = 10000;
-    float pNoise = 0.5;
+    int maxTries = 500 + (numVariables * 4);        // ~500-1500
+    int maxFlips = 2000 + (numVariables * 50);      // ~2000-15000
+    float pNoise = 0.3 + (numVariables / 500.0);    // ~0.3-0.8
     auto start2 = std::chrono::high_resolution_clock::now();
-    int result2 = walkSAT(numVariables, numClauses, clauses, assignments, maxTries, maxFlips, pNoise) == numClauses;
+    int result2 = walkSAT(numVariables, numClauses, clauses, maxTries, maxFlips, pNoise) == numClauses;
     auto end2 = std::chrono::high_resolution_clock::now();
     auto duration2 = std::chrono::duration_cast<std::chrono::microseconds>(end2 - start2);
     timeFile << "walkSAT," << fileName << "," << numVariables << "," << clauses.size() << ","
